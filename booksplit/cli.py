@@ -28,6 +28,7 @@ from booksplit.naming import (
 )
 from booksplit.review import review_chapters
 from booksplit.silence import detect_silences, select_breaks
+from booksplit.subtitles import detect_chapters_from_subtitles, find_sidecar_subtitle
 from booksplit.transcribe import analyze_with_transcription
 
 
@@ -114,6 +115,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-transcribe",
         action="store_true",
         help="Skip transcription and use embedded chapters or silence only.",
+    )
+    parser.add_argument(
+        "--no-subtitles",
+        action="store_true",
+        help="Skip sidecar .vtt/.srt chapter detection.",
     )
     parser.add_argument(
         "--no-cache",
@@ -286,62 +292,83 @@ def main(argv: list[str] | None = None) -> int:
             f"Detected {len(det.silences)} silence(s) at {det.noise_db:g} dB, "
             f"min {det.min_silence:g}s{cache_note}."
         )
-        breaks, cutoff_info, next_best = select_breaks(
-            det.silences,
-            info.duration,
-            min_chapter_seconds=min_chapter,
-            lead_in=cfg.silence.lead_in_seconds,
-            expected_parts=args.expected,
-        )
-        print(
-            f"Silence stats: median={cutoff_info.median:.2f}s, "
-            f"cutoff={cutoff_info.cutoff:.2f}s ({cutoff_info.method}), "
-            f"selected {len(breaks)} break(s)."
-        )
-        chapters = build_chapters_from_breaks(
-            breaks,
-            info.duration,
-            lead_in=cfg.silence.lead_in_seconds,
-            cutoff_info=cutoff_info,
-            margin_ratio=cfg.silence.cutoff_margin_ratio,
-            next_best_dropped=next_best,
-            source_label="silence",
-        )
 
-        # Optional transcription (unless --no-transcribe or disabled in config)
-        use_tx = (not args.no_transcribe) and cfg.transcriber.enabled and bool(breaks)
-        if use_tx:
-            try:
-                mode, tx_chapters, words_by_cut = analyze_with_transcription(
-                    src=src,
-                    breaks=breaks,
-                    all_silences=det.silences,
-                    total_duration=info.duration,
-                    cfg=cfg.transcriber,
-                    ffmpeg_bin=ffmpeg_bin,
+        # Sidecar subtitle (.vtt / .srt) detection snapped to cached silences
+        sub_chapters: list[Chapter] = []
+        if not args.no_subtitles and args.expected is None:
+            sub_path = find_sidecar_subtitle(src)
+            if sub_path is not None:
+                sub_chapters = detect_chapters_from_subtitles(
+                    sub_path,
+                    det.silences,
+                    info.duration,
                     lead_in=cfg.silence.lead_in_seconds,
-                    cutoff_info=cutoff_info,
-                    use_cache=not args.no_cache,
-                    progress_cb=print,
                 )
-                if mode == "announced" and tx_chapters:
+                if sub_chapters:
                     print(
-                        f"Using announced mode ({len(tx_chapters)} chapter(s) from announcements)."
+                        f"Using {len(sub_chapters)} chapter(s) from sidecar subtitle "
+                        f"'{sub_path.name}' snapped to silences."
                     )
-                    chapters = tx_chapters
-                else:
+
+        if sub_chapters:
+            chapters = sub_chapters
+        else:
+            breaks, cutoff_info, next_best = select_breaks(
+                det.silences,
+                info.duration,
+                min_chapter_seconds=min_chapter,
+                lead_in=cfg.silence.lead_in_seconds,
+                expected_parts=args.expected,
+            )
+            print(
+                f"Silence stats: median={cutoff_info.median:.2f}s, "
+                f"cutoff={cutoff_info.cutoff:.2f}s ({cutoff_info.method}), "
+                f"selected {len(breaks)} break(s)."
+            )
+            chapters = build_chapters_from_breaks(
+                breaks,
+                info.duration,
+                lead_in=cfg.silence.lead_in_seconds,
+                cutoff_info=cutoff_info,
+                margin_ratio=cfg.silence.cutoff_margin_ratio,
+                next_best_dropped=next_best,
+                source_label="silence",
+            )
+
+            # Optional transcription (unless --no-transcribe or disabled in config)
+            use_tx = (not args.no_transcribe) and cfg.transcriber.enabled and bool(breaks)
+            if use_tx:
+                try:
+                    mode, tx_chapters, words_by_cut = analyze_with_transcription(
+                        src=src,
+                        breaks=breaks,
+                        all_silences=det.silences,
+                        total_duration=info.duration,
+                        cfg=cfg.transcriber,
+                        ffmpeg_bin=ffmpeg_bin,
+                        lead_in=cfg.silence.lead_in_seconds,
+                        cutoff_info=cutoff_info,
+                        use_cache=not args.no_cache,
+                        progress_cb=print,
+                    )
+                    if mode == "announced" and tx_chapters:
+                        print(
+                            f"Using announced mode ({len(tx_chapters)} chapter(s) from announcements)."
+                        )
+                        chapters = tx_chapters
+                    else:
+                        print(
+                            "Announcements did not form a clear sequence; keeping silence-only mode."
+                        )
+                        for ch in chapters:
+                            key = f"t_{round(max(0.0, ch.start) * 10):07d}"
+                            if key in words_by_cut and not ch.words_heard:
+                                ch.words_heard = words_by_cut[key]
+                except Exception as exc:
                     print(
-                        "Announcements did not form a clear sequence; keeping silence-only mode."
+                        f"Warning: transcription unavailable ({exc}); continuing with silence only.",
+                        file=sys.stderr,
                     )
-                    for ch in chapters:
-                        key = f"t_{round(max(0.0, ch.start) * 10):07d}"
-                        if key in words_by_cut and not ch.words_heard:
-                            ch.words_heard = words_by_cut[key]
-            except Exception as exc:
-                print(
-                    f"Warning: transcription unavailable ({exc}); continuing with silence only.",
-                    file=sys.stderr,
-                )
 
         # Interactive review only when doubtful chapters exist and not --dry-run / --yes
         if not args.dry_run and not args.yes:

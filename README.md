@@ -3,8 +3,8 @@
 Split a full audiobook (`.mp3`, `.m4b`, `.m4a`) into one lossless file per chapter.
 
 - Uses **embedded chapters** when available (`ffprobe -show_chapters`).
-- Otherwise runs **`ffmpeg` `silencedetect`**, caches results, auto-adjusts the noise level if needed, and derives a cutoff from each book's own pause distribution.
-- Optionally transcribes ~15 s clips after each candidate break in **one batched run** using the local `transcriber` (`faster-whisper`) project to detect chapter announcements, backfill missing numbers, and name files (`03 - Chapter 3 - Title.m4a`).
+- Otherwise runs **`ffmpeg` `silencedetect`**, caches results, auto-adjusts the noise level if needed, and checks any matching **sidecar `.vtt` / `.srt` subtitles** for sequential `"Chapter N"` / `"Part N"` / `"Prologue"` / `"Epilogue"` announcements (snapping each break to real audio silence).
+- When no usable subtitle sequence exists, derives a silence cutoff from each book's own pause distribution and optionally transcribes ~15 s clips after each candidate break in **one batched run** using the local `transcriber` (`faster-whisper`) project.
 - Falls back cleanly to silence-only mode if announcements aren't a believable sequence or if the transcriber is missing/fails.
 - Cuts with **stream copy** (no re-encoding), keeps author/album/cover art, clears embedded chapters (`-map_chapters -1`), outputs `.m4a` for `.m4b` input, and writes Windows-safe filenames on both OSes.
 - Never loads the whole book into memory.
@@ -77,6 +77,7 @@ booksplit "My Book.m4a" --from-csv "My Book - chapters/chapters.csv" --force
 # Common options
 booksplit "My Book.mp3" --yes                 # accept all suggestions without asking
 booksplit "My Book.mp3" --no-transcribe       # silence-only mode
+booksplit "My Book.mp3" --no-subtitles        # skip sidecar .vtt/.srt detection
 booksplit "My Book.mp3" --ignore-embedded     # ignore embedded chapter markers
 booksplit "My Book.mp3" --expected 17         # pick the 16 strongest breaks
 booksplit "My Book.mp3" --min-chapter 3m      # minimum chapter length (default: 180s)

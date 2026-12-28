@@ -29,6 +29,7 @@ from booksplit.silence import (
 )
 from booksplit.transcribe import analyze_with_transcription, parse_announcement
 from booksplit.config import TranscriberConfig
+from booksplit.subtitles import detect_chapters_from_subtitles, find_sidecar_subtitle
 
 
 def _require_ffmpeg() -> tuple[str, str]:
@@ -461,4 +462,43 @@ def test_missing_transcriber_warns_and_falls_back(tmp_path: Path, monkeypatch, c
     assert rc == 0
     err = capsys.readouterr().err
     assert "Warning: transcription unavailable" in err
+
+
+def test_subtitle_sidecar_detection_and_sequence_filtering(tmp_path: Path) -> None:
+    audio = tmp_path / "My Book.m4a"
+    audio.write_bytes(b"fake")
+    vtt = tmp_path / "My Book.en.vtt"
+    vtt.write_text(
+        "WEBVTT\n\n"
+        "00:00:00.200 --> 00:00:04.000\n"
+        "Chapter<00:00:00.500><c> 1.</c>\n\n"
+        "00:00:04.000 --> 00:00:07.000\n"
+        "Chapter 1.\nThe Worst Birthday.\n\n"
+        "00:10:00.000 --> 00:10:03.000\n"
+        "Chapter 2. Dobby's Warning.\n\n"
+        "00:10:03.000 --> 00:10:05.000\n"
+        "Chapter 2. Dobby's Warning.\n\n"
+        "00:15:00.000 --> 00:15:03.000\n"
+        "state in chapter 12 that my ideal\n\n"
+        "00:20:00.000 --> 00:20:03.000\n"
+        "Chapter 3.\n\n"
+        "00:20:03.000 --> 00:20:05.000\n"
+        "Chapter 3.\nThe Burrow.\n",
+        encoding="utf-8",
+    )
+    assert find_sidecar_subtitle(audio) == vtt
+    sils = [
+        SilenceInterval(597.0, 599.2),
+        SilenceInterval(1196.5, 1199.0),
+    ]
+    chapters = detect_chapters_from_subtitles(vtt, sils, total_duration=1800.0, lead_in=0.5)
+    assert len(chapters) == 3
+    assert chapters[0].start == pytest.approx(0.0)
+    assert chapters[0].title == "Chapter 1 - The Worst Birthday"
+    assert chapters[1].start == pytest.approx(598.7)
+    assert chapters[1].title == "Chapter 2 - Dobby's Warning"
+    assert chapters[2].start == pytest.approx(1198.5)
+    assert chapters[2].title == "Chapter 3 - The Burrow"
+    assert all(ch.confidence == "high" for ch in chapters)
+
 

@@ -1,0 +1,32 @@
+# Copy this file to:
+#   Linux:   ~/.config/booksplit/config.toml
+#   Windows: %APPDATA%\booksplit\config.toml
+# or to booksplit.toml inside the project folder, or pass --config <path>.
+
+[silence]
+noise_db = -35.0
+min_silence = 0.7
+min_chapter_seconds = 180.0
+lead_in_seconds = 0.5
+# How close to the cutoff (as a fraction) counts as doubtful in silence mode.
+cutoff_margin_ratio = 0.20
+
+[output]
+# Folder suffix placed beside the source audiobook: "<book name><folder_suffix>"
+folder_suffix = " - chapters"
+csv_name = "chapters.csv"
+
+[transcriber]
+enabled = true
+model = "base.en"
+language = "en"
+beam_size = 1
+clip_seconds = 15.0
+
+[transcriber.linux]
+project_dir = "/mnt/d/PythonTools/transcriber"
+python = "~/.local/share/pytool/venvs/transcriber/bin/python"
+
+[transcriber.windows]
+project_dir = 'D:\PythonTools\transcriber'
+python = 'D:\PythonTools\transcriber\.venv\Scripts\python.exe'
